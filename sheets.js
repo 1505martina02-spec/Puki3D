@@ -124,6 +124,29 @@ function init(options){
  message=overlay.querySelector('#puki-auth-message');connect=overlay.querySelector('#puki-connect');connect.onclick=authorize;fallbackPanel=overlay.querySelector('#puki-fallback');overlay.querySelector('#puki-picker').onclick=chooseFile;overlay.querySelector('#puki-link-sheet').onclick=()=>{const id=parseSheet(overlay.querySelector('#puki-sheet-url').value);if(id)connectTo(id);else fallback('Pega un enlace válido de Google Sheets.');};
  loadScript('https://accounts.google.com/gsi/client').then(()=>{tokenClient=google.accounts.oauth2.initTokenClient({client_id:config.client,scope,callback:async response=>{if(response.error){show('No se autorizó el acceso. Intenta de nuevo.');return;}accessToken=response.access_token;expires=Date.now()+Math.max(0,(Number(response.expires_in)||3600)-30)*1000;await discover();},error_callback:()=>show('No se pudo abrir Google. Toca Conectar con Google y permite la ventana de inicio de sesión.')});authReady=true;show('Inicia sesión con Google. Encontraremos la hoja de Puki 3D que ya autorizaste.');}).catch(e=>show(e.message));
 }
-window.PukiSheets={init,error,getState,saveState};
+const shopTabs=['Catálogo tienda','Pedidos tienda'];
+const shopHeaders=[['Producto ID','Precio público CLP','Publicado','Descripción','Foto HTTPS'],['Pedido ID','Fecha','Estado','Cliente','Correo','Teléfono','Entrega / notas','Items JSON','Total CLP','Notificación','Token solicitud']];
+function shopRange(name,range){return '/values/'+encodeURIComponent("'"+name+"'!"+range)}
+async function getShop(){
+ const qs=new URLSearchParams({valueRenderOption:'UNFORMATTED_VALUE'});qs.append('ranges',"'Catálogo tienda'!A:E");qs.append('ranges',"'Pedidos tienda'!A:K");
+ const data=await call('/values:batchGet?'+qs);
+ return data.valueRanges.map((v,i)=>{const m=v.values||[];if(JSON.stringify(m[0])!==JSON.stringify(shopHeaders[i]))throw Error('Primero instala las hojas de la tienda.');return m.slice(1).map((row,k)=>({row:k+2,values:row})).filter(x=>x.values[0])});
+}
+async function saveShopProduct(product){
+ const [catalog]=await getShop(), id=String(product.id), price=product.price===''?'':Number(product.price), active=Boolean(product.active);
+ if((price!==''&&(!Number.isSafeInteger(price)||price<=0||price>10000000))||(active&&price===''))throw Error('Define un precio válido en pesos chilenos.');
+ const image=String(product.image||'').trim().slice(0,1800);if(image&&!/^https:\/\//i.test(image))throw Error('La foto debe tener una URL HTTPS.');
+ const values=[[id,price,active,String(product.description||'').slice(0,2000),image]], prior=catalog.find(x=>String(x.values[0])===id);
+ if(prior)return call(shopRange(shopTabs[0],'A'+prior.row+':E'+prior.row)+'?valueInputOption=RAW',{method:'PUT',body:JSON.stringify({values})});
+ return call(shopRange(shopTabs[0],'A:E')+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',{method:'POST',body:JSON.stringify({values})});
+}
+async function markShopOrder(id,status){
+ if(!['Confirmado','Cancelado'].includes(status))throw Error('Estado inválido.');
+ const [,orders]=await getShop(), order=orders.find(x=>String(x.values[0])===String(id));if(!order)throw Error('No se encontró el pedido.');
+ if(order.values[2]===status)return;
+ if(order.values[2]!=='Pendiente')throw Error('El pedido ya cambió de estado. Actualiza la lista.');
+ return call(shopRange(shopTabs[1],'C'+order.row)+'?valueInputOption=RAW',{method:'PUT',body:JSON.stringify({values:[[status]]})});
+}
+window.PukiSheets={init,error,getState,saveState,getShop,saveShopProduct,markShopOrder};
 })();
 
