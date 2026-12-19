@@ -135,7 +135,7 @@ async function getShop(){
 async function saveShopProduct(product){
  const [catalog]=await getShop(), id=String(product.id), price=product.price===''?'':Number(product.price), active=Boolean(product.active);
  if((price!==''&&(!Number.isSafeInteger(price)||price<=0||price>10000000))||(active&&price===''))throw Error('Define un precio válido en pesos chilenos.');
- const image=String(product.image||'').trim().slice(0,1800);if(image&&!/^https:\/\//i.test(image))throw Error('La foto debe tener una URL HTTPS.');
+ const image=String(product.image||'').trim();if(image&&!((image.length<=1800&&/^https:\/\//i.test(image))||(image.length<=48000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image))))throw Error('La imagen no es válida.');
  const values=[[id,price,active,String(product.description||'').slice(0,2000),image]], prior=catalog.find(x=>String(x.values[0])===id);
  if(prior)return call(shopRange(shopTabs[0],'A'+prior.row+':E'+prior.row)+'?valueInputOption=RAW',{method:'PUT',body:JSON.stringify({values})});
  return call(shopRange(shopTabs[0],'A:E')+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',{method:'POST',body:JSON.stringify({values})});
